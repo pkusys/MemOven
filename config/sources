@@ -1,0 +1,5 @@
+174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91 go.dev/dl/go1.27.5.linux-amd64.tar.gz
+8358a8a09b482f86dd16398503ec76841bb8ea9bc6facc3322d83a55fbd6dac4 codeload.github.com/containerd/containerd/tar.gz/refs/tags/v2.4.3
+e3ee6cd56e1a7ce9c21620d9a3dd04c18211ba369a8bc958c4c546d41f580ed5 codeload.github.com/opencontainers/runc/tar.gz/refs/tags/v1.6.0
+6dd3ba14eaf09019fc38e75a37943f1465d042044587919e3423214775c46f3c github.com/containerd/containerd/releases/download/v2.4.3/containerd-2.4.3-linux-amd64.tar.gz
+afc52e9fa2f7a2d4bb692f675cf3d2f70f3a184f02593e8b18cfbbbc34cbfd41 github.com/rootless-containers/rootlesskit/releases/download/v2.3.6/rootlesskit-x86_64.tar.gz

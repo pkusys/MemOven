@@ -1,0 +1,2 @@
+* text=auto eol=lf
+data/*.rr1 filter=lfs diff=lfs merge=lfs -text

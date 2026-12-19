@@ -1,0 +1,13 @@
+{
+  "kafka": {
+    "version": "3.9.1",
+    "installed_sha256": "9638c6273a8b7ea9f8e3fa78585ea1ced96d01eac4af7e1179d43015eacfcce1",
+    "url": "https://archive.apache.org/dist/kafka/3.9.1/kafka_2.13-3.9.1.tgz",
+    "sha512": "1ea204ba73411737a275429ca976d440f007ff0957b90b19be41dc5a4bae52617267769be9f0b5791714d0b3c4c760605bd426faea39edd90763585523fa2cfe"
+  },
+  "client": {
+    "version": "2.10.1",
+    "url": "https://files.pythonhosted.org/packages/6b/70/fe608d868c70a71c1b87cd59ec4413f992377f631b81560307470d90c258/confluent_kafka-2.10.1-cp311-cp311-manylinux_2_28_x86_64.whl",
+    "sha256": "f17b45fcdecf0d58c584d5ae95257078759796aaed73ebbe1d32431228c50467"
+  }
+}

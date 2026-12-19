@@ -1,0 +1,12 @@
+/build/
+/runs/
+/private/
+__pycache__/
+*.py[cod]
+*.log
+*.key
+*.pem
+*.csr
+*.p12
+*.sqlite3*
+*.local.json
