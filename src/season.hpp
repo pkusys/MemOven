@@ -99,20 +99,16 @@ public:
             // current cycle, in order. For each prior cycle the residual
             // is max(0, historic count - arrivals so far). This only
             // changes prediction. Neither row of shadow slots is altered.
-            auto actual=past.end();
-            if(cfg.phase_residual)
-                actual=std::lower_bound(past.begin(),past.end(),now-back-bin,
-                    [](const Observed& e,Time t){return e.t<t;});
+            auto actual=std::lower_bound(past.begin(),past.end(),now-back-bin,
+                [](const Observed& e,Time t){return e.t<t;});
             for(;it!=past.end() && it->t<hi+bin;++it){
                 Time phase=bin?it->t/bin*bin+bin/2:it->t;
                 if(phase<lo||phase>=hi)continue;
-                if(cfg.phase_residual){
-                    const Time begin=phase-bin/2+period*(j+1);
-                    while(actual!=past.end()&&actual->t<begin)++actual;
-                    if(actual!=past.end()&&actual->t<=now&&actual->t<begin+bin){
-                        ++actual;
-                        continue;
-                    }
+                const Time begin=phase-bin/2+period*(j+1);
+                while(actual!=past.end()&&actual->t<begin)++actual;
+                if(actual!=past.end()&&actual->t<=now&&actual->t<begin+bin){
+                    ++actual;
+                    continue;
                 }
                 // Linear intensity kernel with unit mean over a full window.
                 // A later expected arrival gets a smaller share of scarce

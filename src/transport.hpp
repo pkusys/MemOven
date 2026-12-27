@@ -40,7 +40,9 @@ struct Channel {
         char* root=std::getenv("MEMOVEN_BROKER");
         require(script&&*script=='/'&&root&&*root=='/',"absolute MEMOVEN_BRIDGE and MEMOVEN_BROKER required");
         std::string worker=std::to_string(node+1),id=run;
-        char python[]="python3.11",flags[]="-BS";
+        char* python=std::getenv("MEMOVEN_PYTHON");
+        require(python&&*python=='/',"absolute MEMOVEN_PYTHON required");
+        char flags[]="-BS";
         char* args[]={python,flags,script,root,id.data(),worker.data(),nullptr};
         int pair[2];
         os_check(socketpair(AF_UNIX,SOCK_STREAM|SOCK_CLOEXEC,0,pair)==0,"bridge socketpair");

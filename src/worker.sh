@@ -21,8 +21,8 @@ if [[ $stage == launch ]]; then
     mkdir rootfs home tmp xdg cache run fifo
     cp "$MEMOVEN_BIN/guest" rootfs/guest
     ulimit -n 32768
-    exec systemd-run --user --quiet --scope --unit="$MEMOVEN_NS.scope" \
-        -p MemoryMax="$OVEN_HARD" -p TasksMax=8192 -p Delegate=yes \
+    exec systemd-run --user --quiet --scope --collect --unit="$MEMOVEN_NS.scope" \
+        -p RuntimeMaxSec="$MEMOVEN_SCOPE_SECONDS" -p MemoryMax="$OVEN_HARD" -p TasksMax=8192 -p Delegate=yes \
         taskset -c "$mask" bash "$script" scoped "$@"
 fi
 
@@ -40,7 +40,7 @@ if [[ $stage == scoped ]]; then
     export PATH="$MEMOVEN_BIN:$PATH" GOMAXPROCS=4 PYTHONDONTWRITEBYTECODE=1
     unset DBUS_SESSION_BUS_ADDRESS SSH_AUTH_SOCK
     rc=0
-    "$MEMOVEN_BIN/rootlesskit" --state-dir="$PWD/rk" --net=host --propagation=rprivate \
+    "${MEMOVEN_ROOTLESSKIT:-$MEMOVEN_BIN/rootlesskit}" --state-dir="$PWD/rk" --net=host --propagation=rprivate \
         bash "$script" inner "$@" || rc=$?
     {
         echo "SCOPE_LIMIT $(cat "$own/memory.max")"

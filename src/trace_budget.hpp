@@ -1,6 +1,7 @@
 #pragma once
 // Each request holds a memory lease for its scheduled trace interval.
 struct TraceBudget {
+    static constexpr const char* format = "RRAE";
     using Wide=__int128_t;
     struct Bin {
         Wide raw=0,available=0;
@@ -17,7 +18,7 @@ struct TraceBudget {
     std::vector<Bin> bins;
     Bin total;
     static constexpr Time minute=60000000;
-    static constexpr int64_t mibBytes=1<<20;
+    static constexpr int64_t bytesPerKB=1000;
 private:
     struct Expiration {
         Time at;
@@ -37,6 +38,7 @@ private:
     uint64_t digest=14695981039346656037ULL;
     int64_t peak=0;
     std::ifstream arrivals;
+    size_t carry=0;
     Time zeroRun=0,longestZero=0;
     int64_t peakMeasured=0;
     Wide excess=0;
@@ -77,11 +79,12 @@ private:
         ++events;
     }
 public:
-    void match(const std::string& path,std::streamoff first){
+    void match(const std::string& path,std::streamoff first,size_t prefix){
+        carry=prefix;
         arrivals.open(path,std::ios::binary);
         require(bool(arrivals.seekg(first)),"missing request timeline");
     }
-    int available()const{return int(room*1000/mibBytes);}
+    Bytes available()const{return room*bytesPerKB;}
     uint64_t hash()const{return digest;}
     Time wake()const{return until.empty()?incoming:std::min(incoming,until.top().at);}
     void open(const std::string& path,std::streamoff offset,size_t np,Time warm,Time finish,const Params& c,size_t stored){
@@ -102,7 +105,7 @@ public:
     }
     // Apply charges and releases at their scheduled times.
     bool advance(Time now){
-        int prior=available();
+        Bytes prior=available();
         for(Time t=wake();t<=now;t=wake()){
             if(t<end)maxLag=std::max(maxLag,now-t);
             integrate(t);
@@ -116,7 +119,8 @@ public:
                 source.read(reinterpret_cast<char*>(&duration),8);
                 source.read(reinterpret_cast<char*>(&amount),4);
                 require(source&&duration>0&&duration<never-t&&amount>0,"bad pressure lease");
-                {
+                if(readCount<carry)require(!t,"late carry-in");
+                else{
                     Time scheduled;
                     arrivals.read(reinterpret_cast<char*>(&scheduled),8);
                     arrivals.ignore(16); // Skip the payload key, function ID and batch size.
@@ -142,7 +146,7 @@ public:
         out<<std::setprecision(17)<<"BUDGET "<<records<<' '<<digest<<' '<<capacity<<' '<<base<<' '<<ppm<<' '
            <<total.us<<' '<<double(total.raw)/total.us<<' '<<double(total.available)/total.us<<' '
            <<total.lo<<' '<<total.hi<<' '<<total.zero<<' '<<peak<<' '<<maxLag<<'\n';
-        out<<"DIRECT RR1 "<<0<<' '<<peakMeasured<<' '
+        out<<"DIRECT "<<format<<' '<<carry<<' '<<peakMeasured<<' '
            <<std::max<int64_t>(0,peakMeasured-capacity)<<' '<<double(excess)/total.us<<' '
            <<longestZero<<'\n';
         size_t i=0;

@@ -18,11 +18,19 @@ def digest(path, algo):
         return hashlib.file_digest(f, algo).hexdigest()
 
 
+def locked():
+    abi = 'client%d%d' % sys.version_info[:2]
+    entries = json.loads(Path(__file__).with_name('kafka.lock.json').read_text())
+    if abi not in entries or sys.implementation.name != 'cpython' or platform.machine() != 'x86_64':
+        raise SystemExit('need CPython 3.11 or 3.12, Linux x86_64, glibc >= 2.28')
+    return {'kafka': entries['kafka'], 'client': entries[abi]}
+
+
 def verify(root):
     """Check both the inventory and the exact class path before launching Java."""
-    expected = json.loads(Path(__file__).with_name('kafka.lock.json').read_text())
+    expected = locked()
     index = root / 'installed.json'
-    if digest(index, 'sha256') != expected['kafka']['installed_sha256']:
+    if digest(index, 'sha256') != expected['client']['installed_sha256']:
         raise ValueError('undeclared dependency inventory')
     files = json.loads(index.read_text())
     found = {str(p.relative_to(root)) for folder in ('kafka', 'python')
@@ -37,9 +45,7 @@ def verify(root):
 
 
 def install(root, offline):
-    if sys.version_info[:2] != (3, 11) or platform.machine() != 'x86_64':
-        raise SystemExit('need CPython 3.11, Linux x86_64, glibc >= 2.28')
-    lock = json.loads(Path(__file__).with_name('kafka.lock.json').read_text())
+    lock = locked()
     cache = root / 'downloads'
     cache.mkdir(exist_ok=True, parents=True)
     with tempfile.TemporaryDirectory(dir=root) as tmp:
@@ -50,13 +56,21 @@ def install(root, offline):
             if not path.is_file():
                 if offline:
                     raise FileNotFoundError(path)
-                part = stage / path.name
-                subprocess.run(['curl', '-q', '-fsSL', '--proto', '=https', '--retry', '2',
-                                '--max-time', '300', url, '-o', part], check=True)
+                part = path.with_name(path.name + '.part')
+                options = ['curl', '-q', '-fsSL', '--proto', '=https', '--retry', '2', '--connect-timeout', '25',
+                           '--max-time', '900', '--speed-limit', '8192', '--speed-time', '50', url, '-o', part]
+                if part.is_file():
+                    # Some archive mirrors do not support byte ranges.
+                    if subprocess.run(options + ['-C', '-']).returncode:
+                        subprocess.run(options, check=True)
+                else:
+                    subprocess.run(options, check=True)
             else:
                 part = path
             algo = 'sha512' if name == 'kafka' else 'sha256'
             if digest(part, algo) != entry[algo]:
+                if part != path:
+                    part.unlink()
                 raise ValueError('digest mismatch ' + path.name)
             if part != path:
                 part.replace(path)
@@ -78,7 +92,7 @@ def install(root, offline):
         manifest = {str(p.relative_to(stage)): digest(p, 'sha256')
                     for p in sorted(stage.rglob('*')) if p.is_file()}
         content = json.dumps(manifest, indent=2) + '\n'
-        if hashlib.sha256(content.encode()).hexdigest() != lock['kafka']['installed_sha256']:
+        if hashlib.sha256(content.encode()).hexdigest() != lock['client']['installed_sha256']:
             raise ValueError('archive file inventory changed')
         if (root / 'installed.json').exists():
             if json.loads((root / 'installed.json').read_text()) != manifest:

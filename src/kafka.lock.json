@@ -1,13 +1,19 @@
 {
   "kafka": {
     "version": "3.9.1",
-    "installed_sha256": "9638c6273a8b7ea9f8e3fa78585ea1ced96d01eac4af7e1179d43015eacfcce1",
     "url": "https://archive.apache.org/dist/kafka/3.9.1/kafka_2.13-3.9.1.tgz",
     "sha512": "1ea204ba73411737a275429ca976d440f007ff0957b90b19be41dc5a4bae52617267769be9f0b5791714d0b3c4c760605bd426faea39edd90763585523fa2cfe"
   },
-  "client": {
+  "client311": {
     "version": "2.10.1",
     "url": "https://files.pythonhosted.org/packages/6b/70/fe608d868c70a71c1b87cd59ec4413f992377f631b81560307470d90c258/confluent_kafka-2.10.1-cp311-cp311-manylinux_2_28_x86_64.whl",
-    "sha256": "f17b45fcdecf0d58c584d5ae95257078759796aaed73ebbe1d32431228c50467"
+    "sha256": "f17b45fcdecf0d58c584d5ae95257078759796aaed73ebbe1d32431228c50467",
+    "installed_sha256": "9638c6273a8b7ea9f8e3fa78585ea1ced96d01eac4af7e1179d43015eacfcce1"
+  },
+  "client312": {
+    "version": "2.10.1",
+    "url": "https://files.pythonhosted.org/packages/6a/a8/5a2499d81ed8495a62be68035ea953806735da9df4b62d2d81c157c347b2/confluent_kafka-2.10.1-cp312-cp312-manylinux_2_28_x86_64.whl",
+    "sha256": "08aef1602a5dd2fc448dac5009b345d93304d8ab53640c8a63f06714f4420294",
+    "installed_sha256": "b143eb0d7f3cef77410bbf49e053a34a096bf9e724646733e083c7f267e5c6d0"
   }
 }

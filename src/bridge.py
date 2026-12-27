@@ -1,5 +1,5 @@
 """One Controller channel. The socket peer is the spawning C++ process."""
-from collections import OrderedDict
+from collections import OrderedDict, Counter
 import json
 import os
 from pathlib import Path
@@ -29,6 +29,9 @@ class Channel:
         self.pending = {}        # seq -> command
         self.recent = OrderedDict()
         self.producing = set()
+        self.issued = Counter()
+        self.confirmed = Counter()
+        self.duplicates = 0
 
     def record(self, event, seq, **extra):
         row = dict(event=event, seq=seq, worker=self.worker, run=self.run,
@@ -50,7 +53,7 @@ class Channel:
             box = int(ident)
             if int(serial) != seq or box in self.busy:
                 raise ValueError('out of order or overlapping command')
-            if op in ('C', 'Z'):
+            if op == 'C':
                 if box <= self.max_id:
                     raise ValueError('instance reused')
                 self.max_id = box
@@ -61,6 +64,7 @@ class Channel:
             self.busy.add(box)
         data = wire.command(self.run, self.worker, line, generation)
         cmd = wire.parse_command(data, self.run, self.worker)
+        self.issued[cmd['op']] += 1
         self.pending[seq] = cmd
         self.last = seq
         self.producing.add(seq)
@@ -82,10 +86,12 @@ class Channel:
         if seq not in self.pending:
             if self.recent.get(seq) != ack:
                 raise ValueError('unknown or conflicting ACK')
+            self.duplicates += 1
             self.record('duplicate', seq, offset=offset)
             return None
         cmd = self.pending[seq]
         wire.validate_reply(cmd, ack)
+        self.confirmed[cmd['op']] += 1
         del self.pending[seq]
         self.recent[seq] = ack
         if len(self.recent) > RECENT:
@@ -100,6 +106,11 @@ class Channel:
     def resource_record(self):
         if not self.stopping or self.pending or self.producing or self.live:
             raise ValueError('resource report before drain')
+        if self.issued != self.confirmed or self.duplicates:
+            raise ValueError('duplicate or missing Kafka acknowledgement')
+        Path(f'acks-{self.worker}.json').write_text(json.dumps(dict(
+            run=self.run, worker=self.worker, commands=self.last, ops=self.confirmed,
+            duplicates=self.duplicates), sort_keys=True) + '\n')
         usage=resource.getrusage(resource.RUSAGE_SELF)
         self.record('resources',self.last,user_us=round(usage.ru_utime*1e6),
                     system_us=round(usage.ru_stime*1e6),max_rss_bytes=usage.ru_maxrss*1024)

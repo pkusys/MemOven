@@ -1,5 +1,6 @@
 """One bounded, statically assigned Kafka consumer and Python Invoker per worker."""
 import argparse
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 import fcntl
 import json
@@ -76,7 +77,7 @@ class Journal:
             updated = self.db.execute('UPDATE commands SET reply=? WHERE seq=? AND reply IS NULL',
                                       (reply,seq))
             check(updated.rowcount == 1, 'completion without intent')
-            if op in ('C','Z'):
+            if op == 'C':
                 self.db.execute('INSERT INTO live VALUES(?,?)',(cmd['id'],seq))
             if op == 'D':
                 removed = self.db.execute('DELETE FROM live WHERE id=? AND generation=?',
@@ -106,6 +107,8 @@ class Worker:
         self.max_id = 0
         self.stopping = False
         self.last_sample = 0
+        self.ops = Counter()
+        self.duplicates = 0
 
     def record(self, event, seq=0, **info):
         print(json.dumps(dict(run=self.run,worker=self.worker,event=event,seq=seq,
@@ -145,6 +148,7 @@ class Worker:
         self.next_offset += 1
         duplicate, reply = self.journal.lookup(seq,frame)
         if duplicate:
+            self.duplicates += 1
             self.record('duplicate',seq,offset=offset,complete=reply is not None)
             if reply is None:
                 check(seq in self.running, 'unknown duplicate outcome')
@@ -159,12 +163,13 @@ class Worker:
             self.stopping = True
         else:
             check(box not in self.busy, 'overlapping instance')
-            if op in ('C','Z'):
+            if op == 'C':
                 check(box > self.max_id, 'instance reuse')
                 self.max_id = box
                 self.live[box] = seq
             check(self.live.get(box) == cmd['generation'], 'wrong instance generation')
             self.busy.add(box)
+        self.ops[op] += 1
         self.journal.accept(seq,frame,offset,received)
         self.record('receive',seq,offset=offset,received_ns=received)
         self.running[seq] = (cmd,self.pool.submit(self.execute,cmd,received))
@@ -210,6 +215,23 @@ class Worker:
                 self.complete(producer,replies)
                 if self.stopping and not self.running:
                     check(not producer.flush(15) and not self.sending, 'unconfirmed replies')
+                    # This includes the acknowledged STOP. No unconfirmed
+                    # intents or live instances may survive a normal exit.
+                    n, replies, delivered = self.journal.db.execute(
+                        'SELECT count(*),count(reply),count(delivered_offset) FROM commands').fetchone()
+                    live = self.journal.db.execute('SELECT count(*) FROM live').fetchone()[0]
+                    check(n == replies == delivered == self.next_offset == self.journal.last
+                          and not live and not self.duplicates, 'journal did not drain exactly once')
+                    rt = self.runtime
+                    broker.save(self.root/'audit.json', dict(
+                        run=self.run, worker=self.worker, status='drained', commands=n,
+                        replies=replies, delivered=delivered, duplicates=self.duplicates,
+                        live=live, ops=self.ops, memory_max=rt.capacity << 20, peak_bytes=rt.peak,
+                        cpus=sorted(rt.mask), prep=sorted(rt.prep), cpu_max=[5000, 10000],
+                        nominal_limit=rt.nominal_limit,nominal_peak=rt.nominal_peak,nominal_end=rt.nominal_used,
+                        reserved_peak_mib=rt.peak_reserved,
+                        phases=[[f,stage,b,*q] for (f,stage,b),q in sorted(rt.phase.items())],
+                        mode=rt.mode, reserved_mib=rt.used))
                     self.record('drained',self.journal.last)
                     print('MEMOVEN_DRAINED',self.run,self.worker,flush=True)
                     return
@@ -237,7 +259,7 @@ class Worker:
         self.runtime.close()
 
 
-def run(root, auth, run, worker, guest, helper, capacity, parallelism, seconds):
+def run(root, auth, run, worker, guest, helper, capacity, nominal, parallelism, seconds):
     root = root.resolve()
     check(1 <= parallelism <= 64 and 1 <= seconds <= 172800, 'worker bounds')
     root.mkdir(parents=True,exist_ok=True,mode=0o700)
@@ -245,7 +267,7 @@ def run(root, auth, run, worker, guest, helper, capacity, parallelism, seconds):
     journal = Journal(root,configs[2])
     try:
         with (root/'worker.jsonl').open('x',buffering=1) as events:
-            runtime = Runtime(root,worker,guest,helper,capacity)
+            runtime = Runtime(root,worker,guest,helper,capacity,nominal)
             service = Worker(root,run,worker,runtime,journal,events,parallelism)
             try:
                 service.serve(configs,seconds)
@@ -273,6 +295,7 @@ if __name__=='__main__':
     p.add_argument('--guest',type=Path,required=True)
     p.add_argument('--helper',type=Path,required=True)
     p.add_argument('--capacity',type=int,required=True)
+    p.add_argument('--nominal',type=int,required=True)
     p.add_argument('--parallelism',type=int,default=16)
     p.add_argument('--seconds',type=int,required=True)
     run(**vars(p.parse_args()))

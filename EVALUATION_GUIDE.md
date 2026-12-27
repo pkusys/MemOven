@@ -1,70 +1,74 @@
-# Run MemOven
+# Run the experiments
 
-## Build and distribute
+Run commands from the repository root on the Linux coordinator after [CloudLab deployment](cloudlab/README.md#environment). Use one batch at a time per deployment. Keep the coordinator online through collection.
 
-On the [prepared controller](cloudlab/README.md), run these commands from the repository root. Skip the first command if you already have both replay files.
+The [README](README.md#detailed-instructions) runs all five figures in one batch. The two command groups below run the same experiments in stages, with separate plot directories. Each `3h4` case includes two minutes of warm-up and three hours of measurement.
 
-```bash
-git lfs pull
-bash build.sh
-cp cloudlab/nodes.yaml nodes.local.json
-```
+| Experiment | Cases on a fresh deployment | Replay time | After the main comparison |
+|---|---:|---:|---:|
+| Figures 7–10 | 6 | 18 h 12 min | — |
+| Figure 12 | 6 | 18 h 12 min | 4 additional cases, 12 h 8 min |
+| All five figures | 10 distinct | 30 h 20 min | — |
 
-Check host addresses and CPU assignments in `nodes.local.json`. Copy `src/`, `build/bin/` and `build/runtime/python/` to the same relative paths on each worker. Keep the replay files on the controller. Run all commands below from the repository root on the indicated host.
+Times exclude setup, drain, and collection. `plan --remaining` lists the cases still required. `run --full` executes the configured measurement window and reuses compatible completed cases. `figures` checks the results and writes plots to a new output directory.
 
-## Try a short replay
+## Figures 7–10: Main comparison
 
-1. **Controller.** Initialize a run with a fresh ID. This example uses `smoke01`.
-
-```bash
-python3.11 -BS src/role.py init smoke01 nodes.local.json
-```
-
-2. **Controller.** Send each worker only its own credential directory. For example, copy `runs/smoke01/worker1/` to `private/smoke01/worker1/` on `worker01`. Start Kafka and wait for `ready`.
-
-```bash
-python3.11 -BS src/role.py start smoke01
-```
-
-3. **Each worker.** Start the Invoker. Replace both occurrences of the worker index with the host’s number from 1 to 16, without leading zeros. Keep the session open.
-
-```bash
-python3.11 -BS src/role.py worker smoke01 1 private/smoke01/worker1
-```
-
-4. **Controller.** Wait for all 16 workers to print `MEMOVEN_READY`. Replay the first two seconds of Azure traffic.
-
-```bash
-python3.11 -BS src/role.py controller smoke01 azure-oven-32 --seconds 2
-```
-
-5. **Controller.** After `DRAINED smoke01` and worker exit, stop Kafka. Expect 208 responses in `runs/smoke01/output/responses.csv`, excluding the header.
-
-```bash
-python3.11 -BS src/role.py stop smoke01
-```
-
-## Full experiments
-
-Repeat steps 1–5 with a fresh run ID throughout, including credential paths. In step 4, use one case from [config/cases.csv](config/cases.csv) and omit `--seconds 2` for the default 24-hour replay. Each worker has a 32 GB logical budget.
+The six cases use a 32 GB budget per worker. Each policy replays the same input for a given trace.
 
 | Policy | Azure Functions | Huawei R1 |
-| --- | --- | --- |
-| MemOven | `azure-oven-32` | `r1-oven-32` |
-| FaaSCache | `azure-fc-32` | `r1-fc-32` |
-| RainbowCake | `azure-rc-32` | `r1-rc-32` |
+|---|---|---|
+| [MemOven](config/oven.cfg) | `azure-oven-32` | `r1-oven-32` |
+| [FaaSCache](config/fc.cfg) | `azure-fc-32` | `r1-fc-32` |
+| [RainbowCake](config/rc.cfg) | `azure-rc-32` | `r1-rc-32` |
 
-Allow six days of replay if running sequentially. Save `runs/<id>/output/` and each worker’s `runs/<id>/work<N>/` logs before releasing the machines.
+```bash
+python3 -BS ae.py plan 3h4 main --remaining
+python3 -BS ae.py run 3h4 main --full
+python3 -BS ae.py figures 3h4 --figure 7 8 9 10 --out results/3h4-main
+```
 
-## Measurements
+`results/3h4-main/` contains `fig7.svg` through `fig10.svg` and matching CSV tables.
 
-Use the completed requests in `responses.csv`. Timestamps are in microseconds.
+Measurements exclude warm-up requests and include all requests scheduled within the measurement window, even if they complete later.
 
-| Figure | Measurement from the completed responses |
-| --- | --- |
-| 7 | Compute `(response - scheduled) / 1000` in milliseconds. Report mean and nearest-rank p90 overall and for each of the nine programs, grouped by `kind`. |
-| 8 | Form the empirical CDF of the same end-to-end latencies for each policy. |
-| 9 | Count rows with `layer < 3`, including partial starts, and divide by all responses. |
-| 10 | Group those counts by `owner`. |
+| Figure | Measurement |
+|---|---|
+| 7 | Mean and p90 end-to-end latency, overall and by program. |
+| 8 | Latency CDF for each policy and trace. |
+| 9 | Cold starts as a percentage of measured calls. |
+| 10 | Highest smoothed cold start ratio among active users, computed separately for each policy and trace. |
 
-[Workload construction](WORKLOAD.md)
+## Figure 12: Memory budgets
+
+This experiment compares MemOven and FaaSCache on Azure at 28, 30, and 32 GB per worker. Keep the two 32 GB Azure runs from the main comparison in the same results directory for reuse.
+
+```bash
+python3 -BS ae.py plan 3h4 fig12 --remaining
+python3 -BS ae.py run 3h4 fig12 --full
+python3 -BS ae.py figures 3h4 --figure 12 --out results/3h4-memory
+```
+
+`results/3h4-memory/fig12.svg` and `fig12.csv` report the overall cold start ratio for each policy and budget.
+
+## Other configurations
+
+For [16 workers](cloudlab/README.md#optional-configurations), use the corresponding [replay preset](WORKLOAD.md#replay-presets) and inventory:
+
+```bash
+python3 -BS ae.py plan 3h16 all --remaining --cluster large.local.json
+python3 -BS ae.py run 3h16 all --full --cluster large.local.json
+python3 -BS ae.py figures 3h16 --out results/3h16-plots
+```
+
+The `3h16` batch requires 30 h 20 min of replay. For the full-day inputs, replace `3h16` with `24h16` throughout. All ten full-day cases require 240 h of sequential replay.
+
+## Local plotting example
+
+To check the plotting tools without a cluster, use the separate [30-minute sample](examples/plotting-30min/summary.json.gz):
+
+```bash
+python3 -BS ae.py example --out example-figures/preview
+```
+
+The sample uses a different input and generates all five figures as SVG plots and CSV tables. The experiment plots above use measurements collected under `results/`.

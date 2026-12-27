@@ -17,7 +17,7 @@ import time
 
 import deps
 
-FORMAT = 'memoven-kraft-v1'
+FORMAT = 'memoven-kraft-ae'
 RUN = re.compile(r'[A-Za-z0-9_-]{1,64}')
 CHILDREN = {}
 
@@ -151,10 +151,10 @@ def environment(root):
                 HOME=str(root), TMPDIR=str(root/'tmp'))
 
 
-def certificates(root, c):
+def certificates(root, c, requests):
     def run(*args):
         subprocess.run(['openssl', *args], check=True, env=environment(root), cwd=root,
-                       stdout=subprocess.DEVNULL, timeout=20)
+                       stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=20)
 
     def key(name):
         run('genpkey', '-algorithm', 'EC', '-pkeyopt', 'ec_paramgen_curve:prime256v1',
@@ -167,7 +167,17 @@ def certificates(root, c):
         '-addext', 'keyUsage=critical,keyCertSign,cRLSign', '-out', 'ca.pem')
     names = ['server','admin','controller'] + [f'worker{i}' for i in range(1,c['workers']+1)]
     for i, name in enumerate(names, 1):
-        key(name)
+        remote = name.startswith('worker')
+        if remote:
+            # Only the public CSR crosses SSH. Force the authenticated role's
+            # subject, signed by this run's CA, ignoring CSR extensions.
+            csr = requests[name]
+            require(len(csr) < 4096 and csr.startswith('-----BEGIN CERTIFICATE REQUEST-----'),
+                    'invalid worker signing request')
+            (root/'request.csr').write_text(csr)
+        else:
+            key(name)
+            run('req', '-new', '-key', name+'.key', '-out', 'request.csr', '-subj', '/'+principal(c, name))
         server = name == 'server'
         usages = 'clientAuth,serverAuth' if server else 'clientAuth'
         extensions = ['basicConstraints=critical,CA:FALSE', 'keyUsage=critical,digitalSignature',
@@ -176,8 +186,8 @@ def certificates(root, c):
             sans = dict.fromkeys(['IP:127.0.0.1', hostname(c['host'])])
             extensions.append('subjectAltName='+','.join(sans))
         (root/'extensions.cnf').write_text('\n'.join(extensions)+'\n')
-        run('req', '-new', '-key', name+'.key', '-out', 'request.csr', '-subj', '/'+principal(c, name))
-        run('x509', '-req', '-in', 'request.csr', '-CA', 'ca.pem', '-CAkey', 'ca.key',
+        run('x509', '-req', '-in', 'request.csr', '-subj', '/'+principal(c, name),
+            '-CA', 'ca.pem', '-CAkey', 'ca.key',
             '-set_serial', str(i), '-days', '13', '-sha256', '-extfile', 'extensions.cnf',
             '-out', name+'.pem')
     server = root/'server.pem'
@@ -196,7 +206,7 @@ def java(root, directory, mib):
 
 
 def initialize(root, directory, run, workers, host='127.0.0.1', port=39192,
-               controller_port=39193, heap_mib=384):
+               controller_port=39193, heap_mib=384, *, requests):
     root = root.resolve()
     directory = directory.resolve(strict=True)
     c = validate(dict(format=FORMAT, run=run, workers=workers, host=host, port=port,
@@ -208,7 +218,7 @@ def initialize(root, directory, run, workers, host='127.0.0.1', port=39192,
     (root/'tmp').mkdir(mode=0o700)
     cluster = base64.urlsafe_b64encode(secrets.token_bytes(16)).decode().rstrip('=')
     record(root, 'initialize', cluster=cluster, run=run)
-    certificates(root, c)
+    certificates(root, c, requests)
     save(root/'client.json', c)
     authz = ';'.join('User:'+principal(c, n) for n in ('server','admin'))
     properties = f"""process.roles=broker,controller
@@ -256,7 +266,7 @@ log.retention.bytes=-1
                          'server.properties','log4j.properties'])
     with (root/'format.log').open('xb') as out:
         subprocess.run([*java(root,directory,heap_mib), 'kafka.tools.StorageTool', 'format',
-                        '--cluster-id', cluster, '--config', 'server.properties'],
+                        '--cluster-id='+cluster, '--config', 'server.properties'],
                        check=True, cwd=root, env=environment(root), stdout=out, stderr=subprocess.STDOUT,
                        timeout=60)
     private = dict(cluster=cluster, deps=str(directory), heap_mib=heap_mib,
@@ -454,21 +464,3 @@ def manage(root, action, timeout=45):
             if created:
                 shutdown(root,token,timeout)
             raise
-
-
-def provision_client(root, out, role):
-    """Stage a role directory for transfer over an authenticated private channel."""
-    root, out = Path(root).resolve(strict=True), Path(out).resolve()
-    private = read(root/'cluster.json')
-    verify_files(root,private['files'])
-    c = validate(read(root/'client.json'))
-    require(role == 'controller' or role in {f'worker{i}' for i in range(1,c['workers']+1)},
-            'unrecognized remote identity')
-    auth(root,c,role)
-    out.mkdir(mode=0o700,parents=True,exist_ok=False)
-    for name in ('client.json','ca.pem',role+'.pem',role+'.key'):
-        with (out/name).open('xb') as f:
-            os.fchmod(f.fileno(),0o600)
-            f.write((root/name).read_bytes())
-    auth(out,c,role)
-    return dict(status='staged', run=c['run'], role=role)

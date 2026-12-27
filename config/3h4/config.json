@@ -1,0 +1,33 @@
+{
+  "dataset_version": "version-ae",
+  "duration_minutes": 180,
+  "name": "3h4",
+  "selection_rule": "fixed-map",
+  "selection_seed": 0,
+  "sources": {
+    "azure": {
+      "expected": {
+        "carry_in_charges": 103,
+        "measured_requests": 267466,
+        "sha256": "74ee6b09a03c1081ea395790e4513aedd63a2680af16ed8890e2d016c71a48d5",
+        "total_requests": 270169
+      },
+      "function_count": 1247,
+      "mapping_file": "azure.csv",
+      "start_minute": 104
+    },
+    "r1": {
+      "expected": {
+        "carry_in_charges": 5,
+        "measured_requests": 117054,
+        "sha256": "2964bfc55c72bec6e8bad99e9512330bad29a38bf72bca9c75762f1cefbc04ef",
+        "total_requests": 119283
+      },
+      "function_count": 633,
+      "mapping_file": "r1.csv",
+      "start_minute": 473
+    }
+  },
+  "warmup_minutes": 2,
+  "workers": 4
+}

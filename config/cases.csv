@@ -1,11 +1,11 @@
 case,input,policy,capacity_gb
 azure-oven-32,azure,oven.cfg,32
-azure-hist-32,azure,hist.cfg,32
 azure-fc-32,azure,fc.cfg,32
-azure-pag-32,azure,pag.cfg,32
 azure-rc-32,azure,rc.cfg,32
 r1-oven-32,r1,oven.cfg,32
-r1-hist-32,r1,hist.cfg,32
 r1-fc-32,r1,fc.cfg,32
-r1-pag-32,r1,pag.cfg,32
 r1-rc-32,r1,rc.cfg,32
+azure-oven-28,azure,oven.cfg,28
+azure-oven-30,azure,oven.cfg,30
+azure-fc-28,azure,fc.cfg,28
+azure-fc-30,azure,fc.cfg,30

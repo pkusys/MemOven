@@ -17,10 +17,6 @@ struct Bucket {
     // A request hitting shadow rank i saves one cold start for each quota
     // n>=i. Record the rank once rather than writing the whole suffix.
     std::array<std::array<int,max_slots+1>,2> rank{};
-    int avoided(int mode,int count) const {
-        return std::accumulate(rank[mode].begin()+1,rank[mode].begin()+1+count,0);
-    }
-    int cold(int mode,int count) const {return calls-avoided(mode,count);}
 };
 
 class Shadow {
@@ -33,9 +29,7 @@ class Shadow {
     Time index=0;
 public:
     Shadow(Time delay,const Config& c):cap(c.cap),startup(delay),cfg(c) {}
-    void delay(Time us) { startup=us; }
     const Bucket& current() const {return buckets.back();}
-    const auto& states() const {return ready;}
     void advance(Time now) {
         if (now<last) throw std::logic_error("shadow time regressed");
         last=now;
@@ -82,14 +76,11 @@ public:
         curve.latest=current().calls;
         for (auto &row:curve.hits) std::fill_n(row.begin(),cap+1,0.);
         double norm=0, weight=1, requests=0;
-        int skip=closed||cfg.partial=="closed" ? 1:0;
+        int skip=closed ? 1:0;
         int start=int(buckets.size())-1-skip;
         for (int j=start;j>=0 && start-j<cfg.history;j--,weight*=cfg.beta) {
             const auto &b=buckets[j];
-            double exposure=1.;
-            if(cfg.partial=="exposure" && j==int(buckets.size())-1)
-                exposure=std::max(.05,double(now%cfg.bucket)/cfg.bucket);
-            norm+=weight*exposure;
+            norm+=weight;
             requests+=weight*b.calls;
             if (!b.calls) continue;
             for(int m:{K,P}) for(int k=1;k<=cap;++k)
@@ -108,15 +99,9 @@ public:
 
 // Only complete counts before the current bucket enter the AR fit.
 // ARIMA(1,0,0) with intercept, clamped slope and last-count cold start.
-inline double forecast(const std::vector<int>& y,const Config& cfg) {
+inline double forecast(const std::vector<int>& y) {
     int n=y.size();
     if(!n) return 0;
-    if(cfg.user_forecast=="last") return y.back();
-    if(cfg.user_forecast=="ewma") {
-        double sum=0,norm=0;
-        for(int x:y){ sum=sum*cfg.beta+x; norm=norm*cfg.beta+1; }
-        return sum/norm;
-    }
     if(n<3) return y.back();
     double avg0=std::accumulate(y.begin(),y.end()-1,0.)/(n-1);
     double avg1=std::accumulate(y.begin()+1,y.end(),0.)/(n-1);
@@ -143,7 +128,7 @@ struct Demand {
     void arrival(Time now,const Config& cfg){advance(now,cfg); ++buckets.back();}
     double estimate(Time now,const Config& cfg) {
         advance(now,cfg);
-        return forecast({buckets.begin(),buckets.end()-1},cfg);
+        return forecast({buckets.begin(),buckets.end()-1});
     }
 };
 } // namespace oven

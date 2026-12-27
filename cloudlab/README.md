@@ -1,22 +1,46 @@
 # MemOven on CloudLab
 
-Follow the CloudLab guides for [account setup](https://docs.cloudlab.us/users.html) and [creating a profile](https://docs.cloudlab.us/creating-profiles.html). Use [profile.py](profile.py) as the profile source.
+## Environment
 
-## Cluster settings
+The kick-the-tires check and the recommended `3h4` evaluation use the same five-node cluster. Register the coordinator's [SSH public key with CloudLab](https://docs.cloudlab.us/users.html) before instantiating the experiment. Keep the private key on the coordinator.
 
-The profile requests 17 Ubuntu 22.04 hosts on one private LAN. Use Emulab d430 nodes in Utah, or set `HARDWARE` to `"xl170"` for CloudLab Utah. Allow more than 24 hours per full run to include setup and log collection.
+[Create a CloudLab profile](https://docs.cloudlab.us/creating-profiles.html) from [`profile.py`](profile.py) and instantiate it with the defaults: one controller and four workers on Ubuntu 24.04 `d430` nodes.
 
-| Host | Role | Private IP | Local disk at `/mo` |
-| --- | --- | --- | ---: |
-| `controller` | C++ controller, driver and Kafka | 10.10.1.1 | 160 GB |
-| `worker01`–`worker16` | Python Invoker and rootless containerd | 10.10.1.2–17 | 48 GB each |
+Use dedicated nodes with outbound HTTPS. For each `3h4` case, allow 28 GiB of free disk space on the controller and 7 GiB per worker after the build. Budget 7 GiB per case on the [Linux coordinator](../README.md#getting-started-instructions), which retains results across runs.
 
-Use the portal hostnames for SSH and [nodes.yaml](nodes.yaml) for experiment traffic. Workers connect to the controller on TCP 39192. Keep the same hardware across runs.
+## Deployment
 
-## Host preparation
+From the coordinator, verify the SSH host keys and confirm noninteractive access to all five nodes.
 
-- **All hosts** need CPython 3.11, synchronized clocks and a short writable directory under `/mo`. Use an ordinary user account. Check that the CPU IDs in the node file select eight distinct physical cores per host.
-- **Controller** needs Git LFS, OpenJDK 17, OpenSSL, curl, build-essential, binutils, pkg-config, libssl-dev, zlib1g-dev and libseccomp-dev.
-- **Workers** need uidmap, dbus-user-session, subordinate UID/GID ranges, user namespaces and a file descriptor limit of at least 32,768. Enable cgroup v2 delegation for CPU, memory and PIDs. If needed, install [delegate.conf](delegate.conf) as a systemd drop-in for the experiment account’s `user@UID.service` and restart the user manager before starting workers.
+In the repository root on the coordinator, create `logins.local` using the SSH logins from the CloudLab portal, one per line. List the controller first, then workers in numeric order:
 
-On an existing Linux cluster, adapt [config/nodes.json](../config/nodes.json) to your hosts. [Continue to the experiment guide](../EVALUATION_GUIDE.md).
+```text
+user@controller-host
+user@worker01-host
+user@worker02-host
+user@worker03-host
+user@worker04-host
+```
+
+Run the following commands on the coordinator. `--prepare` requires noninteractive sudo on workers for temporary container helpers and, where needed, an AppArmor profile.
+
+```bash
+python3 -BS ae.py inventory logins.local --workers 4
+python3 -BS ae.py deploy --prepare
+```
+
+After `DEPLOYED 4 workers`, keep `cluster.local.json` and continue with the [live check](../README.md#getting-started-instructions) or [full evaluation](../README.md#detailed-instructions).
+
+## Optional configurations
+
+For [`3h16` or `24h16`](../EVALUATION_GUIDE.md#other-configurations), set **Workers** to 16 and list all 17 logins. Replace `--workers 4` with `--workers 16 --out large.local.json` in `inventory`. Add `--cluster large.local.json` to `deploy`, `run`, and cleanup commands.
+
+For `24h16`, also enable **Add storage for a 24-hour replay** in the profile, verify that `/mo` is mounted on each node, and add `--scratch /mo` to `inventory`.
+
+## Troubleshooting and cleanup
+
+- **Interrupted deployment:** after the driver exits, repeat `deploy` with `--resume` and the original inventory.
+- **Interrupted replay:** after the driver exits, use `python3 -BS ae.py runs` to identify the incomplete run. Check `results/<run-id>/attempt.json`:
+  - If `drained` is `true` and collection or verification was interrupted, run `python3 -BS ae.py recover results/<run-id>`.
+  - If `drained` is absent or `false` and cleanup is pending, run `python3 -BS ae.py cleanup results/<run-id>`.
+- **Finished evaluation:** after collecting results, run `python3 -BS ae.py purge` and release the reservation in CloudLab. The coordinator keeps the collected results.

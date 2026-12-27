@@ -67,28 +67,24 @@ struct User {
         }
     }
 };
-int units(const Function& f,int m,const Config& cfg) {
-    return (f.cost(m)+cfg.quantum-1)/cfg.quantum;
+// Charge the complete option. Round once, never per instance.
+int units(const Function& f,int m,int n,const Config& cfg){
+    return int((f.cost(m)*n+cfg.quantum-1)/cfg.quantum);
 }
 Item options(const Function& f,const Snapshot& snap,const Config& cfg) {
     const auto &u=snap.curves[f.id];
     std::vector<Option> list;
     for (int mode:{K,P}){
-        if(cfg.modes.find(label(mode))==std::string::npos) continue;
-        if(mode==P && !snap.forbid_p.empty() && snap.forbid_p[f.id]) continue;
         for(int n=1;n<=cfg.cap;++n){
             double value=u.hits[mode][n];
-            if(cfg.switch_penalty>0 && !snap.current.empty() && snap.current[f.id].n &&
-               snap.current[f.id].mode!=mode)
-                value=std::max(0.,value-cfg.switch_penalty);
             if(!value) continue;
-            list.push_back({units(f,mode,cfg)*snap.count(f.id,mode,n),value,{mode,n}});
+            list.push_back({units(f,mode,n,cfg),value,{mode,n}});
         }
     }
     std::sort(list.begin(),list.end(),[](auto &a,auto &b) {
         if (a.cost!=b.cost) return a.cost<b.cost;
         if (a.gain!=b.gain) return a.gain>b.gain;
-        return a.pick.mode<b.pick.mode;
+        return std::tie(a.pick.mode,a.pick.n)<std::tie(b.pick.mode,b.pick.n);
     });
     Item item{f.id,{{0,0.,{}}}};
     for(auto &o:list) if(o.gain>item.choices.back().gain) item.choices.push_back(o);
@@ -158,25 +154,6 @@ Plan optimize(const Config& cfg,const std::vector<Function>& funcs, Snapshot sna
         push(-neg_id,u);
     }
     for(auto &[id,u]:users) u.reconstruct(out.next);
-    // Avoid a policy switch or an extra replenishment when it preserves
-    // predicted utility exactly and the unused physical slack permits it.
-    if(cfg.tie_band>0 && cfg.modes=="KP" && !cfg.switch_penalty) {
-        int slack=capacity;
-        for (auto& f:funcs) {
-            auto x=out.next[f.id];
-            slack-=snap.count(f.id,x.mode,x.n)*units(f,x.mode,cfg);
-        }
-        for(auto& f:funcs) {
-            auto& x=out.next[f.id];
-            if(!x.n || x.mode==K) continue;
-            int extra=snap.count(f.id,K,x.n)*units(f,K,cfg)-x.n*units(f,P,cfg);
-            auto& c=snap.curves[f.id];
-            if(extra<=slack && c.hits[K][x.n]>=c.hits[P][x.n]) {
-                slack-=extra;
-                x.mode=K;
-            }
-        }
-    }
     out.input=std::move(snap);
     out.cpu=usec(CLOCK_THREAD_CPUTIME_ID)-cpu;
     out.solve_us=usec()-begin;

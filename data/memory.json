@@ -1,0 +1,17 @@
+{
+  "base_bytes": 50331648,
+  "groups": [
+    {
+      "runtime_bytes": 75497472,
+      "runtime_group_id": 0
+    },
+    {
+      "runtime_bytes": 83886080,
+      "runtime_group_id": 1
+    },
+    {
+      "runtime_bytes": 92274688,
+      "runtime_group_id": 2
+    }
+  ]
+}

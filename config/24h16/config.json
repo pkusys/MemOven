@@ -1,0 +1,33 @@
+{
+  "dataset_version": "version-ae",
+  "duration_minutes": 1440,
+  "name": "24h16",
+  "selection_rule": "fixed-map",
+  "selection_seed": 0,
+  "sources": {
+    "azure": {
+      "expected": {
+        "carry_in_charges": 0,
+        "measured_requests": 10151119,
+        "sha256": "ae0a00b674493c7dd5806c36cef107545968bf976806285fad45afe82fa64e07",
+        "total_requests": 10151119
+      },
+      "function_count": 5000,
+      "mapping_file": "azure.csv",
+      "start_minute": 0
+    },
+    "r1": {
+      "expected": {
+        "carry_in_charges": 0,
+        "measured_requests": 2401995,
+        "sha256": "45dcb815899ccfd662defa782464670fb5d87267aee34fadd40153aa51fca2b0",
+        "total_requests": 2401995
+      },
+      "function_count": 2000,
+      "mapping_file": "r1.csv",
+      "start_minute": 0
+    }
+  },
+  "warmup_minutes": 0,
+  "workers": 16
+}

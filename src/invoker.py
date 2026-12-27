@@ -34,7 +34,22 @@ class Command:
     scratch: int
     scale: int
     key: int
-    extra: int
+    reserved: int  # msg-proto requires a zero word here
+    bare_bytes: int
+    runtime_bytes: int
+    prewarm_bytes: int
+    keep_bytes: int
+    fixed_bytes: int
+    per_item: int
+    reserved_bytes: int
+
+    @property
+    def spec(self):
+        return self.bare_bytes,self.runtime_bytes,self.prewarm_bytes,self.keep_bytes,self.fixed_bytes,self.per_item
+
+    @property
+    def execution(self):
+        return self.keep_bytes+self.fixed_bytes+self.per_item*self.scale
 
     @property
     def shape(self):
@@ -43,27 +58,27 @@ class Command:
     @classmethod
     def parse(cls, line):
         fields = line.split(' ')
-        check(0 < len(line) <= 512 and len(fields) == 14 and line.isascii()
+        check(0 < len(line) <= 512 and len(fields) == 21 and line.isascii()
               and all(x.isdecimal() and len(x) <= 20 for x in fields[:1]+fields[2:]),
               'malformed command')
         c = cls(int(fields[0]), fields[1], *map(int, fields[2:]))
-        check(len(c.op) == 1 and c.op in 'CZIBLRDK' and 0 < c.seq < 2**63 and
+        check(len(c.op) == 1 and c.op in 'CIBLRDK' and 0 < c.seq < 2**63 and
               0 < c.id < 2**63 and c.rid < 2**31 and c.f < 2**31-1 and c.kind <= 8 and
-              c.group < 2**31-61 and max(c.base, c.lang, c.data, c.scratch, c.extra) <= 1024
+              c.group < 2**31-61 and max(c.base, c.lang, c.data, c.scratch) <= 1024
               and c.data > 0 and 0 < c.scale <= 20000 and c.key < 2**64, 'command range')
-        if c.op == 'Z':
-            check(c.key in (0, 1) and c.extra >= c.data+c.scratch, 'invalid zygote')
-        else:
-            check(c.extra == 0, 'unexpected extra bytes')
+        check(c.reserved==0 and 0<c.bare_bytes<c.runtime_bytes<c.prewarm_bytes<c.keep_bytes<=32000000000
+              and c.fixed_bytes>=0 and 0<c.per_item and c.execution<2**63 and c.reserved_bytes>0,
+              'nominal specification')
+        check(c.rid or (c.scale==1 and c.key==0),'invalid non-request parameters')
         if c.op in 'IR':
             check(c.rid, 'missing request')
         elif c.op != 'C':
             check(not c.rid, 'unexpected request')
         return c
 
-    def message(self):
+    def message(self, during, after):
         op = 'I' if self.op == 'C' else self.op
-        return ' '.join(map(str, (op, *self.shape, self.scale, self.key, self.extra)))
+        return ' '.join(map(str, (op, *self.shape, self.scale, self.key, self.reserved, during, after)))
 
 
 def readline(fd, seconds):
@@ -89,6 +104,9 @@ class Instance:
     def __init__(self):
         self.busy = False
         self.charge = self.pending = self.pid = 0
+        self.nominal = 0
+        self.state = 'absent'
+        self.spec = None
         self.layer = 'absent'
         self.shape = self.conn = None
 
@@ -98,19 +116,17 @@ class Instance:
               'unserved initialization')
         base = 16+c.base
         lang = base+c.lang
-        if c.op in 'CZ':
+        if c.op == 'C':
             check(self.layer == 'absent', 'instance already exists')
-            if c.op == 'Z':
-                return ('packed' if c.key else 'donor'), lang+c.extra
             return 'ready', lang+c.data+(c.scratch if c.rid else 0)
         check(self.layer != 'absent', 'unknown instance')
         if c.op == 'I':
-            check(self.layer == 'bare' or (self.layer in ('language', 'packed', 'donor')
+            check(self.layer == 'bare' or (self.layer == 'language'
                   and self.shape[2] == c.group), 'incompatible partial restore')
             return 'ready', lang+c.data+c.scratch
         check(self.shape == c.shape, 'wrong logical function or profile')
         if c.op == 'R':
-            check(self.layer in ('ready', 'packed'), 'unready guest')
+            check(self.layer == 'ready', 'unready guest')
             return 'ready', lang+c.data+c.scratch
         if c.op == 'L':
             check(self.layer == 'ready', 'invalid language downgrade')
@@ -121,6 +137,34 @@ class Instance:
         if c.op == 'D':
             return 'absent', 0
         return self.layer, self.charge  # K is read-only.
+
+    def nominal_transition(self,c):
+        if c.op not in 'CI':
+            check(self.spec==c.spec,'nominal shape changed')
+        if c.op=='I':
+            check(self.spec[0]==c.bare_bytes and
+                  (self.layer=='bare' or self.spec[1]==c.runtime_bytes),'incompatible RC layers')
+        if c.op in 'CI':
+            state = 'pending' if c.rid else 'P'
+            pending = c.execution if c.rid else c.prewarm_bytes
+            during = after = c.prewarm_bytes
+            allocation = c.prewarm_bytes
+        elif c.op=='R':
+            check(self.state in ('P','K','pending'),'bad running source')
+            if self.pending:check(self.nominal==c.execution,'wrong execution reservation')
+            state,pending,during,after,allocation = 'K',c.keep_bytes,c.execution,c.keep_bytes,c.execution
+        elif c.op=='D':
+            state,pending,during,after,allocation = 'absent',0,self.nominal,0,self.nominal
+        elif c.op=='L':
+            state,pending,during,after,allocation = 'runtime',c.runtime_bytes,self.nominal,c.runtime_bytes,self.nominal
+        elif c.op=='B':
+            state,pending,during,after,allocation = 'base',c.bare_bytes,self.nominal,c.bare_bytes,self.nominal
+        else:
+            check(c.op=='K' and self.state in ('P','K','base','runtime'),'unexpected retain')
+            state,pending,during,after,allocation = self.state,self.nominal,self.nominal,self.nominal,self.nominal
+        reserve = max(self.nominal,pending,allocation)
+        check(c.reserved_bytes==reserve,'worker and controller reservation differ')
+        return state,pending,reserve,during,after
 
     def write(self, text):
         data = (text+'\n').encode('ascii')
@@ -150,9 +194,13 @@ class Instance:
 
 class Runtime:
     def __init__(self, root: Path, worker: int, guest: Path, helper: Path,
-                 capacity: int):
+                 capacity: int, nominal: int):
         check(1 <= worker <= 16
               and 0 < capacity <= 30517, 'invalid worker settings')
+        check(nominal in (28*10**9,30*10**9,32*10**9),'invalid nominal worker capacity')
+        self.nominal_limit=nominal
+        self.nominal_used=self.nominal_peak=self.peak_reserved=0
+        self.phase={}
         self.epoch = micros()
         self.root, self.worker, self.mode = Path(root).resolve(), worker, 'containerd'
         self.guest, self.capacity = Path(guest).resolve(strict=True), capacity
@@ -165,10 +213,12 @@ class Runtime:
         self.done = threading.Event()
         self.mask = os.sched_getaffinity(0)
         self.prep = self.mask
+        self.memlog = (self.root/'memory.csv').open('x',buffering=65536)
+        self.memlog.write('seq,id,pid,f,kind,op,batch,phase,cap,peak,post,post_cap,post_peak,vm_size,worker_bytes\n')
         self.log = (self.root/'runtime.jsonl').open('x', buffering=1)
         try:
             self._containerd(Path(helper).resolve(strict=True))
-            self.record('READY', capacity_mib=capacity, cpus=sorted(self.mask),
+            self.record('READY', nominal_bytes=nominal,capacity_mib=capacity, cpus=sorted(self.mask),
                         prep=sorted(self.prep), guest=str(self.guest))
         except BaseException:
             self.failed = True
@@ -245,9 +295,27 @@ class Runtime:
               'guest cgroup or quota changed')
         check(os.sched_getaffinity(box.pid) == mask, 'unexpected guest affinity')
 
-    def _perform(self, box, c):
+    def _phase(self,box,c,before,during,after,peak,post):
+        rss = {k: int(v.split()[0])*1024 for k, v in
+               (line.split(':', 1) for line in Path(f'/proc/{box.pid}/status').read_text().splitlines()
+                if ':' in line) if k in ('VmRSS','VmHWM','VmSize')}
+        # The guest resets VmHWM before an operation and again immediately
+        # before changing to the idle state. Verify both disjoint periods.
+        state = 'P' if post=='pending' else post
+        actual = max(rss['VmRSS'],rss['VmHWM'])
+        check(0<peak<=during and 0<actual<=after and rss['VmSize']<=after,'phase memory exceeded')
+        with self.lock:
+            for stage,lim,high in [(before,during,peak),(state,after,actual)]:
+                tag=(c.f,stage,c.scale if stage=='R' else 0)
+                q=self.phase.setdefault(tag,[0,0,lim])
+                check(q[2]==lim,'inconsistent stage budget')
+                q[0]+=1;q[1]=max(q[1],high)
+            print(c.seq,c.id,box.pid,c.f,c.kind,c.op,c.scale,before,during,peak,state,after,
+                  actual,rss['VmSize'],self.nominal_used,file=self.memlog,sep=',')
+        self.record('RSS',pid=box.pid,seq=c.seq,bytes=rss)
+    def _perform(self, box, c, during, after, post):
         stages = (0, 0, 0, 0)
-        if c.op in 'CZ':
+        if c.op == 'C':
             stages = box.start(self, c)
             if self.scope:
                 box.name = Path(Path(f'/proc/{box.pid}/cgroup').read_text().strip()).name
@@ -266,9 +334,9 @@ class Runtime:
             os.sched_setaffinity(box.pid, self.prep)
             self._verify(box, self.prep)
             self.record('INIT_MASK', pid=box.pid, seq=c.seq, cpus=sorted(self.prep))
-        msg = c.message()
+        msg = c.message(during,after)
         box.write(msg)
-        op, value, elapsed, cpu = readline(box.fd, 65).split()
+        op, value, elapsed, cpu, peak = readline(box.fd, 65).split()
         check(op == msg[0], 'unexpected guest reply')
         value, elapsed, cpu = int(value), int(elapsed), int(cpu)
         check(0 <= value < 2**64 and min(elapsed, cpu) >= 0, 'invalid guest counters')
@@ -276,11 +344,8 @@ class Runtime:
             os.sched_setaffinity(box.pid, self.mask)
             self.record('RESTORE_MASK', pid=box.pid, seq=c.seq, cpus=sorted(self.mask))
         self._verify(box, self.mask)
-        if self.scope:
-            rss = {k: int(v.split()[0]) for k, v in
-                   (line.split(':', 1) for line in Path(f'/proc/{box.pid}/status').read_text().splitlines())
-                   if k in ('VmRSS', 'VmHWM', 'RssAnon')}
-            self.record('RSS', pid=box.pid, seq=c.seq, kib=rss)
+        before='P' if c.op in 'CI' else ('R' if c.op=='R' else box.state)
+        self._phase(box,c,before,during,after,int(peak),post)
         return stages, value, elapsed, cpu
 
     def execute(self, line: str) -> str:
@@ -290,14 +355,19 @@ class Runtime:
             check(not self.closed and not self.failed, 'worker unavailable')
             box = self.live.get(c.id) or Instance()
             layer, charge = box.transition(c)
+            state,target,provision,during,after = box.nominal_transition(c)
+            check(self.nominal_used+provision-box.nominal<=self.nominal_limit,'nominal worker admission')
+            self.nominal_used+=provision-box.nominal
+            self.nominal_peak=max(self.nominal_peak,self.nominal_used)
             reserved = max(box.charge, charge)
             check(self.used+reserved-box.charge <= self.capacity, 'worker admission limit')
             self.used += reserved-box.charge
+            self.peak_reserved=max(self.peak_reserved,self.used)
             box.busy = True
             self.live[c.id] = box
-            self.record('START', seq=c.seq, id=c.id, op=c.op, rid=c.rid, reserved_mib=self.used)
+            self.record('START', seq=c.seq, id=c.id, op=c.op, rid=c.rid, nominal_bytes=self.nominal_used, reserved_mib=self.used)
         try:
-            stages, value, elapsed, cpu = self._perform(box, c)
+            stages, value, elapsed, cpu = self._perform(box,c,during,after,state)
             memory = self.memory()
             with self.lock:
                 check(not self.failed and (not stages[0] or begin <= stages[0] <= stages[3] <= self.us()),
@@ -306,6 +376,9 @@ class Runtime:
                                           self.us(), elapsed, cpu, value, memory)))
                 self.record('ACK', line=reply, layer=layer, id=c.id, seq=c.seq)
                 self.used += charge-reserved
+                self.nominal_used+=target-provision
+                check(self.nominal_used>=0,'negative nominal usage')
+                box.nominal,box.state,box.spec=target,state,c.spec
                 box.busy = False
                 box.shape, box.layer, box.charge = c.shape, layer, charge
                 box.pending = c.rid if c.op in 'CI' else 0
@@ -319,7 +392,7 @@ class Runtime:
 
     def drain(self):
         self.close()
-        check(not self.live and not self.used and not self.failed, 'incomplete drain')
+        check(not self.live and not self.used and not self.nominal_used and not self.failed, 'incomplete drain')
 
     def close(self):
         # Called after executor shutdown. An abort is never a successful drain.
@@ -356,5 +429,6 @@ class Runtime:
             self.failed = True
         self.record('FINISH', count=outstanding, reserved_mib=self.used, peak_bytes=self.peak,
                     ok=not (outstanding or self.used or errors or self.failed), errors=errors)
+        self.memlog.close()
         self.log.close()
         check(not errors, f'worker cleanup failed {errors}')

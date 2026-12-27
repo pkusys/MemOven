@@ -12,6 +12,7 @@ src=$here/src
 cxx=(g++ -std=c++17 -Wall -Wextra -O3 -I"$src" -pthread)
 compile(){
     "${cxx[@]}" "$src/controller.cpp" "$src/plan.cpp" -o "$bin/control"
+    "${cxx[@]}" "$src/check.cpp" -o "$bin/check"
     "${cxx[@]}" -static "$src/tile_cache.cpp" -Wl,--wrap=uncompress "$src/guest.cpp" "$src/workload.cpp" -lcrypto -lz -ldl -o "$bin/guest"
     strip "$bin/guest"
 }
@@ -21,7 +22,8 @@ deps(){
         file="downloads/$sha"
         if [[ ! -f $file ]]; then
             [[ ${OFFLINE:-0} == 0 ]] || { echo "Missing $file" >&2; exit 1; }
-            curl -q -fL --proto "=https" --retry 3 "https://$url" -o "$file.part"
+            curl -q -fsSL --connect-timeout 25 --max-time 900 --speed-limit 8192 --speed-time 50 --proto "=https" --retry 3 "https://$url" -o "$file.part"
+            echo "$sha  $file.part" | sha256sum -c -
             mv "$file.part" "$file"
         fi
         echo "$sha  $file" | sha256sum -c -
@@ -45,4 +47,4 @@ deps
 cd "$here"
 flags=()
 [[ ${OFFLINE:-0} != 1 ]] || flags+=(--offline)
-python3.11 -BS "$src/deps.py" "$out/runtime" "${flags[@]}"
+"${PYTHON:-python3}" -BS "$src/deps.py" "$out/runtime" "${flags[@]}"
